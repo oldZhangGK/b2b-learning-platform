@@ -282,7 +282,58 @@ curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/api/auth/me
 - RSA key pair is generated fresh on each startup (tokens are invalidated on restart). Acceptable for dev; Sprint 2 will load from a persistent keystore.
 
 ### Next Step
-**Sprint 1.5** — Gateway service or learning-service module (TBD).
+**Sprint 1.5** — learning-service module scaffold.
+
+---
+
+## Sprint 1.5 — learning-service module: JPA, Flyway, Eureka
+**Date:** 2026-11-30
+**Goal:** Create the `learning-service` Maven module; apply V1 Flyway migration against `learning_db`; register with Eureka on port 8082.
+
+### Completed
+- `services/learning-service/pom.xml` — web, data-jpa, security, validation, actuator, eureka-client, flyway-core, flyway-mysql, mysql-connector-j; no jjwt (JWT deferred to Sprint 1.6)
+- `LearningServiceApplication.java` — `@SpringBootApplication @EnableDiscoveryClient`
+- `application.yml` — port 8082, learning_db datasource, `ddl-auto: validate`, Flyway enabled, Eureka defaultZone localhost:8761
+- `db/migration/V1__create_learning_schema.sql` — creates `courses`, `instructor_assignments`, `enrollments`, `videos`; enrollment status ACTIVE/INACTIVE/EXPIRED; video status PENDING_UPLOAD/PROCESSING/READY/FAILED; `account_id` is bare BIGINT (no cross-schema FK per ADR-001)
+- `config/SecurityConfig.java` — temporary open config (all endpoints permitted); Sprint 1.6 replaces with RSA token verification
+- `domain/Course.java` — JPA entity mapping `courses` table; `createdBy` bare BIGINT
+- `domain/InstructorAssignment.java` — JPA entity mapping `instructor_assignments`; unique constraint on (course_id, account_id)
+- `domain/Enrollment.java` — JPA entity mapping `enrollments`; inner enum `Status`; unique constraint on (course_id, account_id)
+- `domain/Video.java` — JPA entity mapping `videos`; inner enum `Status`; `position` ordering
+- `repository/CourseRepository.java`, `InstructorAssignmentRepository.java`, `EnrollmentRepository.java`, `VideoRepository.java` — Spring Data JPA repositories
+- Root `pom.xml` updated to include `services/learning-service` module
+
+### Commands Run
+```shell
+export JAVA_HOME=$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home
+mvn -pl services/learning-service compile -q
+# BUILD SUCCESS
+
+LEARNING_DB_PASSWORD=changeme_learning mvn -pl services/learning-service spring-boot:run -q &
+
+curl http://localhost:8082/actuator/health
+# {"status":"UP"}
+
+# Flyway applied V1: courses, instructor_assignments, enrollments, videos
+
+docker exec b2b-mysql mysql -u root -pchangeme_root -e "USE learning_db; SHOW TABLES;"
+# courses, enrollments, flyway_schema_history, instructor_assignments, videos
+
+curl http://localhost:8761/eureka/apps | grep -i LEARNING-SERVICE
+# <name>LEARNING-SERVICE</name>  port 8082
+```
+
+### Acceptance Check
+- [x] `mvn -pl services/learning-service compile -q` → BUILD SUCCESS
+- [x] `curl http://localhost:8082/actuator/health` → `{"status":"UP"}`
+- [x] Flyway V1 applied → all 4 tables exist in learning_db
+- [x] `LEARNING-SERVICE` registered in Eureka at port 8082
+
+### Unresolved Issues
+- Security is wide-open (all endpoints permitted). Sprint 1.6 will add JWT verification via identity-service public key.
+
+### Next Step
+**Sprint 1.6** — Add JWT filter to learning-service: load identity-service public key (or replicate RSA verification), protect course/enrollment endpoints per ADR-002 permission matrix.
 
 ---
 

@@ -21,6 +21,7 @@
     <modules>
         <module>services/discovery-server</module>
         <module>services/identity-service</module>
+        <module>services/learning-service</module>
     </modules>
 
     <properties>
