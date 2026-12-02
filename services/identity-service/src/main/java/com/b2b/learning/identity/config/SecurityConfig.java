@@ -32,7 +32,7 @@ public class SecurityConfig {
                                            JwtAuthenticationFilter jwtFilter) throws Exception {
         http
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/actuator/**", "/api/auth/login").permitAll()
+                .requestMatchers("/actuator/**", "/api/auth/login", "/api/auth/jwks").permitAll()
                 .anyRequest().authenticated()
             )
             .csrf(AbstractHttpConfigurer::disable)

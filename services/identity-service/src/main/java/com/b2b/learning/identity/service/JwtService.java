@@ -46,4 +46,8 @@ public class JwtService {
             .parseSignedClaims(token)
             .getPayload();
     }
+
+    public java.security.PublicKey getPublicKey() {
+        return keyPair.getPublic();
+    }
 }

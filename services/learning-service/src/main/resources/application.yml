@@ -25,6 +25,10 @@ eureka:
   instance:
     prefer-ip-address: true
 
+app:
+  identity:
+    jwks-uri: ${IDENTITY_JWKS_URI:http://localhost:8081/api/auth/jwks}
+
 management:
   endpoints:
     web:

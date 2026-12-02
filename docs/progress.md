@@ -286,6 +286,74 @@ curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/api/auth/me
 
 ---
 
+## Sprint 1.6 — JWT verification in learning-service, role-based SecurityConfig, CourseController
+**Date:** 2026-12-02
+**Goal:** Add RSA JWT verification to learning-service using the JWKS endpoint from identity-service; protect course endpoints per ADR-002 permission matrix; add minimal CourseController.
+
+### Completed
+
+**identity-service additions:**
+- `service/JwtService.java` — added `getPublicKey()` accessor
+- `web/JwksController.java` — `GET /api/auth/jwks` returns RSA public key as JWK (kty, use, alg, kid, n, e); modulus zero-stripped to unsigned big-endian before base64url encode
+- `config/SecurityConfig.java` — added `/api/auth/jwks` to permit list
+
+**learning-service additions:**
+- `pom.xml` — added jjwt-api/impl/jackson 0.12.6
+- `application.yml` — added `app.identity.jwks-uri` (default `http://localhost:8081/api/auth/jwks`)
+- `config/IdentityJwksClient.java` — lazy double-checked singleton; fetches JWKS via `RestTemplate`, reconstructs `RSAPublicKey` from n/e; `invalidate()` for key rotation
+- `service/JwtVerifierService.java` — calls `IdentityJwksClient.getPublicKey()` and `Jwts.parser().verifyWith(publicKey)`
+- `config/JwtAuthenticationFilter.java` — `OncePerRequestFilter`; extracts Bearer token; builds `Authentication` directly from JWT claims (username + roles as `SimpleGrantedAuthority`) — no DB lookup in this service
+- `config/SecurityConfig.java` — full ADR-002 role gates: `POST /api/courses` → ADMIN only; write paths on courses/videos → ADMIN or INSTRUCTOR; enrollment imports/revocations → ADMIN; all GETs → authenticated; `/actuator/**` → permit all
+- `dto/CreateCourseRequest.java` — `record CreateCourseRequest(title, description)`
+- `web/CourseController.java` — `GET /api/courses` (returns published only) + `POST /api/courses` (ADMIN creates; full role-filtered list deferred to Sprint 2)
+
+### Commands Run
+```shell
+export JAVA_HOME=$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home
+mvn -pl services/identity-service,services/learning-service compile -q
+# BUILD SUCCESS
+
+# identity-service started; JWKS endpoint:
+curl http://localhost:8081/api/auth/jwks
+# {"keys":[{"kty":"RSA","kid":"1","e":"AQAB","use":"sig","alg":"RS256","n":"rzEgrx..."}]}
+
+TOKEN=$(curl -s -X POST http://localhost:8081/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"Admin@123"}' | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+
+# Unauthenticated → 403
+curl -o /dev/null -w "%{http_code}" http://localhost:8082/api/courses         # 403
+
+# Authenticated GET → 200
+curl -o /dev/null -w "%{http_code}" http://localhost:8082/api/courses \
+  -H "Authorization: Bearer $TOKEN"                                            # 200
+
+# ADMIN POST → 201
+curl -s -X POST http://localhost:8082/api/courses \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Java Fundamentals","description":"Intro to Java"}'
+# {"id":1,"title":"Java Fundamentals","published":false,...}
+```
+
+### Acceptance Check
+- [x] `mvn -pl services/identity-service,services/learning-service compile -q` → BUILD SUCCESS
+- [x] `GET /api/auth/jwks` on identity-service → valid JWK JSON (kty RSA, alg RS256)
+- [x] Unauthenticated `GET /api/courses` → 403
+- [x] Authenticated `GET /api/courses` (ADMIN token) → 200
+- [x] `POST /api/courses` with ADMIN token → 201 (course created in learning_db)
+- [x] `POST /api/courses` without token → 403
+
+### Unresolved Issues
+- `createdBy` on courses is hardcoded to `0L` — JWT does not carry account ID. Sprint 2 will add `accountId` claim to identity-service's JWT and use it here.
+- JWKS key is in-memory in identity-service; restarting identity-service invalidates all tokens and the cached key in learning-service. `IdentityJwksClient.invalidate()` exists but no trigger is wired yet. Sprint 2 will load keys from a persistent keystore.
+- `GET /api/courses` returns all published courses regardless of role. Full enrollment/assignment-filtered query is Sprint 2.
+
+### Next Step
+**Sprint 2.1** — Account import: `POST /api/admin/accounts/import` (CSV → bulk account creation), dry-run endpoint, batch status polling. First ADMIN-only protected endpoint in identity-service exercised end-to-end.
+
+---
+
 ## Sprint 1.5 — learning-service module: JPA, Flyway, Eureka
 **Date:** 2026-11-30
 **Goal:** Create the `learning-service` Maven module; apply V1 Flyway migration against `learning_db`; register with Eureka on port 8082.
